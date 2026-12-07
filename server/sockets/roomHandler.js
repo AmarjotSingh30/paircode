@@ -1,5 +1,6 @@
 import Room from '../models/Room.js';
 import AIInteraction from '../models/AIInteraction.js';
+import { handleAIStreamRequest } from '../controllers/aiController.js';
 
 // In-memory store: roomId -> Map(socketId -> { socketId, username })
 const roomParticipants = new Map();
@@ -53,7 +54,6 @@ export const registerRoomHandlers = (io) => {
         socket.data.roomId = cleanRoomId;
         socket.data.username = cleanUsername;
 
-        // Track active participant in memory
         if (!roomParticipants.has(cleanRoomId)) {
           roomParticipants.set(cleanRoomId, new Map());
         }
@@ -62,14 +62,12 @@ export const registerRoomHandlers = (io) => {
           username: cleanUsername,
         });
 
-        // Load or create room in MongoDB
         const room = await Room.findOneAndUpdate(
           { roomId: cleanRoomId },
           { $setOnInsert: { roomId: cleanRoomId } },
           { upsert: true, new: true }
         );
 
-        // Fetch recent shared AI history for this room
         const aiHistory = await AIInteraction.find({ roomId: cleanRoomId })
           .sort({ createdAt: 1 })
           .limit(30)
@@ -77,7 +75,6 @@ export const registerRoomHandlers = (io) => {
 
         const participants = getParticipantsList(cleanRoomId);
 
-        // Send full initial state to the newly joined user
         socket.emit('room-state', {
           roomId: room.roomId,
           code: room.code,
@@ -87,7 +84,6 @@ export const registerRoomHandlers = (io) => {
           participants,
         });
 
-        // Notify everyone else in the room
         socket.to(cleanRoomId).emit('user-joined', {
           socketId: socket.id,
           username: cleanUsername,
@@ -103,10 +99,7 @@ export const registerRoomHandlers = (io) => {
     socket.on('code-change', ({ roomId, code }) => {
       if (!roomId || typeof code !== 'string') return;
 
-      // Broadcast immediately to other clients in the room (avoids echo loop)
       socket.to(roomId).emit('code-update', { code });
-
-      // Persist snapshot to MongoDB with a 1s debounce
       scheduleCodeSave(roomId, code);
     });
 
@@ -123,7 +116,12 @@ export const registerRoomHandlers = (io) => {
       }
     });
 
-    // 4. Handle participant disconnect
+    // 4. Shared AI assistant & session summarizer
+    socket.on('ai-request', async (payload) => {
+      await handleAIStreamRequest(io, socket, payload);
+    });
+
+    // 5. Handle participant disconnect
     socket.on('disconnect', () => {
       const { roomId, username } = socket.data;
       console.log(`Socket disconnected: ${socket.id}`);

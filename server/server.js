@@ -4,6 +4,7 @@ import { Server } from 'socket.io';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import connectDB from './config/db.js';
+import { registerRoomHandlers } from './sockets/roomHandler.js';
 
 dotenv.config();
 connectDB();
@@ -34,14 +35,8 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// Basic Socket.IO handshake test
-io.on('connection', (socket) => {
-  console.log(`Socket connected: ${socket.id}`);
-
-  socket.on('disconnect', () => {
-    console.log(`Socket disconnected: ${socket.id}`);
-  });
-});
+// Register Socket.IO room & real-time sync handlers
+registerRoomHandlers(io);
 
 const PORT = process.env.PORT || 5000;
 
